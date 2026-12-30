@@ -4,6 +4,33 @@
 
 Two packages: **`@pyraxi/cpm-engine`** (the headless scheduling engine — pure TypeScript, the IP) and **`@pyraxi/gantt`** (the React view, rendered with [SVAR](https://svar.dev/) (MIT), depends on the engine). Native `.mpp` import is a separate add-on (`@pyraxi/gantt-mpp`). Part of [Pyraxi](https://github.com/Pyraxi) — Pyraxis's construction software.
 
+**[Live demo →](https://pyraxi.github.io/gantt/)**: drag bars, edit the grid, and watch the schedule recalculate in your browser.
+
+![Editing a 53-task programme: critical path in red, float shown on the bar](docs/images/edit-mode.png)
+
+## Why this one
+
+Most React Gantts draw bars. The scheduling, meaning dates that follow from links, constraints and working calendars, is usually in the paid tier. Here it's the MIT core:
+
+| | **Pyraxi** (MIT) | SVAR React Gantt | DHTMLX Gantt | Bryntum Gantt |
+|---|---|---|---|---|
+| Auto-scheduling from dependencies | ✅ | PRO | PRO | yes (tier not listed) |
+| Critical path | ✅ | PRO | PRO | Enterprise |
+| Working-day calendars | ✅ | PRO | PRO | Core and up |
+| Baselines | ✅ | PRO | PRO | Enterprise |
+| Split tasks | ✅ | PRO | PRO | Enterprise |
+| Unscheduled tasks | ✅ | PRO | PRO | not listed |
+| MS Project import / export | ✅ (XML; `.mpp` add-on) | PRO | paid | Enterprise |
+| Undo / redo | ✅ | PRO | PRO | Core and up |
+| PDF / PNG / Excel export | ✅ | PRO | paid | Enterprise |
+| Lowest paid licence | none needed | from $749 per developer | from $799 per developer | from $516 per developer per year |
+
+<sub>Competitor tiers and prices are as listed on each vendor's own pricing or feature pages on 30 Dec 2026, and they change. Spot an error? Please open an issue. Pyraxi renders through SVAR's free MIT edition and adds the engine on top.</sub>
+
+The engine (`@pyraxi/cpm-engine`) is headless TypeScript with no React in it. Use it on its own in a backend, a worker or a CLI.
+
+![Updating a programme from a newer MS Project file: every change reviewed line by line](docs/images/update-from-file.png)
+
 ## Install
 
 ```bash
