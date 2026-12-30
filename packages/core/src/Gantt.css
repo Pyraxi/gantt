@@ -126,10 +126,11 @@
   pointer-events: none;
 }
 
-/* Drag handle — appears at right edge of task bar in editMode */
+/* Sit flush beyond SVAR's 16px right link marker so the pointer can
+ * reach the handle from the bar without losing hover. */
 .construction-gantt-drag-handle {
   position: absolute;
-  right: -5px;
+  right: -26px;
   top: 50%;
   transform: translateY(-50%);
   width: 10px;
@@ -137,12 +138,14 @@
   border-radius: 50%;
   background: rgba(59, 130, 246, 0.85);
   cursor: crosshair;
+  pointer-events: none;
   opacity: 0;
   transition: opacity 0.15s;
   z-index: 10;
 }
 
-.wx-task:hover .construction-gantt-drag-handle {
+.wx-bar:hover .construction-gantt-drag-handle {
+  pointer-events: auto;
   opacity: 1;
 }
 
@@ -160,4 +163,202 @@
 .construction-gantt-deadline-missed {
   outline: 2px solid #dc2626;
   outline-offset: -2px;
+}
+
+/* "Update from file" review + dialog (ScheduleUpdateReview / ScheduleUpdateDialog).
+ * Compact comparison table: a changed task is a Current / Incoming line pair,
+ * the incoming line's changed cells highlighted; an unticked row is dimmed.
+ * Themed through the --cg-badge-* and --wx-* tokens. The dialog and table sit
+ * outside <Gantt>'s theme wrapper: a host theming them (e.g. dark) defines
+ * those tokens at an ancestor, such as its app root.
+ * Row kinds are .cg-update-kind-*; .cg-update-changed marks a changed cell. */
+.cg-update-dialog {
+  width: min(1100px, 95vw);
+  max-height: 85vh;
+  padding: 0;
+  border: 1px solid var(--wx-border, #e2e8f0);
+  border-radius: 6px;
+  background: var(--wx-background, #ffffff);
+  color: var(--wx-color-font, #334155);
+  font-family: var(--wx-font-family, inherit);
+  font-size: var(--wx-font-size, 14px);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.25);
+}
+.cg-update-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.cg-update-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.4);
+}
+.cg-update-dialog-head {
+  padding: 12px 16px 8px;
+  border-bottom: 1px solid var(--wx-border, #e2e8f0);
+}
+.cg-update-dialog-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.cg-update-file {
+  margin-top: 2px;
+  font-size: var(--wx-font-size-sm, 12px);
+  opacity: 0.75;
+}
+.cg-update-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 16px;
+}
+.cg-update-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--wx-border, #e2e8f0);
+}
+.cg-update-dialog-foot button,
+.cg-update-bulk button {
+  padding: 4px 12px;
+  border: 1px solid var(--wx-border, #cbd5e1);
+  border-radius: 4px;
+  background: var(--wx-background, #ffffff);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.cg-update-dialog-foot .cg-update-apply {
+  border-color: var(--wx-color-primary, #2563eb);
+  background: var(--wx-color-primary, #2563eb);
+  color: #ffffff;
+}
+.cg-update-dialog-foot button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.cg-update-review {
+  font-size: var(--wx-font-size-sm, 12px);
+}
+.cg-update-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.cg-update-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.cg-update-accepted {
+  opacity: 0.75;
+}
+.cg-update-bulk {
+  display: flex;
+  gap: 6px;
+}
+.cg-update-empty {
+  margin: 16px 0;
+  text-align: center;
+  opacity: 0.75;
+}
+
+.cg-update-table {
+  width: 100%;
+  margin-bottom: 12px;
+  border-collapse: collapse;
+}
+.cg-update-table caption {
+  padding: 4px 0;
+  font-weight: 600;
+  text-align: left;
+}
+.cg-update-table th,
+.cg-update-table td {
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--wx-border, #e2e8f0);
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+.cg-update-table thead th {
+  font-weight: 600;
+  border-bottom-width: 2px;
+}
+/* A changed task's two lines read as one row: a dotted rule between them. */
+.cg-update-group > tr:not(:last-child) > td,
+.cg-update-group > tr:not(:last-child) > th {
+  border-bottom-style: dotted;
+}
+.cg-update-check {
+  width: 1%;
+  text-align: center;
+}
+.cg-update-line {
+  width: 1%;
+  font-weight: 400;
+  opacity: 0.75;
+}
+.cg-update-text,
+.cg-update-other {
+  white-space: normal;
+}
+.cg-update-text {
+  min-width: 160px;
+}
+.cg-update-summary {
+  font-weight: 600;
+}
+.cg-update-other-item {
+  display: block;
+}
+.cg-update-changed {
+  background: var(--cg-badge-warning-bg, #fef3c7);
+  color: var(--cg-badge-warning-fg, #78350f);
+}
+.cg-update-kind-removed td.cg-update-val {
+  text-decoration: line-through;
+}
+.cg-update-rejected > td:not(.cg-update-check),
+.cg-update-rejected > th,
+.cg-update-group.cg-update-rejected td:not(.cg-update-check),
+.cg-update-group.cg-update-rejected th {
+  opacity: 0.4;
+}
+.cg-update-tag,
+.cg-update-hint {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 16px;
+}
+.cg-update-tag-added {
+  background: var(--cg-badge-success-bg, #dcfce7);
+  color: var(--cg-badge-success-fg, #14532d);
+}
+.cg-update-tag-removed {
+  background: var(--cg-badge-danger-bg, #fee2e2);
+  color: var(--cg-badge-danger-fg, #7f1d1d);
+}
+.cg-update-tag-changed {
+  background: var(--cg-badge-warning-bg, #fef3c7);
+  color: var(--cg-badge-warning-fg, #78350f);
+}
+.cg-update-hint {
+  margin-left: 6px;
+  background: var(--cg-badge-info-bg, #dbeafe);
+  color: var(--cg-badge-info-fg, #1e3a8a);
+}
+.cg-update-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }

@@ -20,7 +20,6 @@ import {
   resolveBaselines,
   resolveEffectiveBaselineIndices,
 } from './Gantt';
-import { svarBarEnd } from './svar-adapter';
 
 const STD = { startMinutes: 8 * 60, endMinutes: 17 * 60 };
 const standardCalendar: Calendar = {
@@ -208,7 +207,7 @@ describe('buildSvarTasks — multi-baseline emission', () => {
 });
 
 describe('buildSvarTasks — inline baseline mode', () => {
-  test('inline: live row carries the baseline dates (SVAR bar end), no __baseline_0 phantom', () => {
+  test('inline: live row carries the scheduled baseline dates, no __baseline_0 phantom', () => {
     let proj = projectOf([task('a'), task('b')]);
     proj = captureBaseline(proj, 0);
     const rows = buildSvarTasks(
@@ -224,9 +223,7 @@ describe('buildSvarTasks — inline baseline mode', () => {
     for (const r of rows) {
       const snap = proj.baselines[0]?.tasks.get(r.id as string);
       expect(r.baseline_inline?.start).toEqual(snap?.start);
-      expect(r.baseline_inline?.end).toEqual(
-        snap && svarBarEnd(snap.start, snap.end, snap.duration, standardCalendar),
-      );
+      expect(r.baseline_inline?.end).toEqual(snap?.end);
     }
   });
   test('row mode (default) still emits phantom rows, no baseline_inline', () => {
@@ -685,7 +682,8 @@ describe('ConstructionTooltip — built-in default', () => {
     type: 'task' as const,
     start: new Date(2026, 5, 30),
     end: new Date(2026, 6, 7),
-    duration: 6,
+    duration: 7,
+    work_days: 6,
     progress: 0,
   };
   test('shows title, date range, working days, status', () => {
@@ -727,7 +725,7 @@ describe('ConstructionTooltip — built-in default', () => {
   });
   test('singular day label', () => {
     expect(
-      render(<ConstructionTooltip data={{ ...base, duration: 1 }} />).container.textContent,
+      render(<ConstructionTooltip data={{ ...base, work_days: 1 }} />).container.textContent,
     ).toContain('1 working day');
   });
 });
@@ -787,10 +785,10 @@ describe('ConstructionBar — label overflow beside the bar (BT parity)', () => 
 });
 
 describe('elapsed durations in the grid and bar', () => {
-  test('an elapsed task is 24 h days to SVAR (bar) and shows as 3ed', () => {
+  test('an elapsed task counts 24 h days for display', () => {
     const p = projectOf([{ ...task('cure'), duration: 4320, durationElapsed: true }]);
     const rows = buildSvarTasks(p.tasks, [], standardCalendar, true);
-    expect(rows[0]?.duration).toBe(3);
+    expect(rows[0]?.work_days).toBe(3);
     expect(rows[0]?.duration_elapsed).toBe(true);
     const plain = buildSvarTasks(
       projectOf([{ ...task('pour'), duration: 4320 }]).tasks,
@@ -798,7 +796,7 @@ describe('elapsed durations in the grid and bar', () => {
       standardCalendar,
       true,
     );
-    expect(plain[0]?.duration).toBe(8); // 4320 working minutes ÷ 540
+    expect(plain[0]?.work_days).toBe(8); // 4320 working minutes ÷ 540
     expect(plain[0]?.duration_elapsed).toBeUndefined();
   });
 });

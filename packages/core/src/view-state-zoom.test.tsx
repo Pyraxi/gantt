@@ -3,15 +3,15 @@
 // `zoom-scale` action are the real ones, so this covers the zoom path without a
 // browser. Separate file because vi.mock is hoisted per file.
 
-import type { Calendar, Project } from '@pyraxi/cpm-engine';
-import { cleanup, fireEvent, render } from '@testing-library/react';
-import { createElement, StrictMode } from 'react';
+import type { Calendar, GanttZoomLevel, Project } from '@pyraxi/cpm-engine';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { createElement, StrictMode, useState } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { Gantt, type GanttViewState } from './Gantt.js';
 
 type Api = {
   exec(action: string, ev: unknown): unknown;
-  getState(): { zoom?: { level?: number } };
+  getState(): { zoom?: { level?: number }; scales: { unit: string }[] };
 };
 const captured: { api?: Api } = {};
 
@@ -134,6 +134,87 @@ describe('zoom reporting against the live SVAR store', () => {
     expect(SVAR_ORDER[level()]).toBe('month');
     fireEvent.click(checkbox('Critical', container));
     expect(view(spy).zoom).toBe('month');
+  });
+});
+
+describe('year zoom and host buttons', () => {
+  const levels: GanttZoomLevel[] = ['day', 'week', 'month', 'year'];
+  const activeUnit = () => api().getState().scales.at(-1)?.unit;
+
+  test('changing zoom.default to year applies the single year row and reports it on a toggle', () => {
+    const spy = vi.fn();
+    const chart = (name: GanttZoomLevel) => (
+      <Gantt
+        project={project}
+        displayOptions
+        zoom={{ levels, default: name }}
+        onViewStateChange={spy}
+      />
+    );
+    const { rerender, container } = render(chart('week'));
+    rerender(chart('year'));
+    expect(level()).toBe(0);
+    expect(
+      api()
+        .getState()
+        .scales.map((s) => s.unit),
+    ).toEqual(['year']);
+    fireEvent.click(checkbox('Critical', container));
+    expect(view(spy).zoom).toBe('year');
+  });
+
+  test('zooming in from year reports month when quarter is omitted', () => {
+    const spy = vi.fn();
+    render(<Gantt project={project} zoom={{ levels, default: 'year' }} onViewStateChange={spy} />);
+    zoomUntilLevelChanges(1);
+    expect(view(spy).zoom).toBe('month');
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  test('after wheel zoom reaches week, changing zoom.default to year and back to week applies both', () => {
+    const chart = (name: GanttZoomLevel) => (
+      <Gantt project={project} zoom={{ levels, default: name }} />
+    );
+    const { rerender } = render(chart('month'));
+    zoomUntilLevelChanges(1);
+    expect(activeUnit()).toBe('week');
+    rerender(chart('year'));
+    expect(activeUnit()).toBe('year');
+    rerender(chart('week'));
+    expect(activeUnit()).toBe('week');
+  });
+
+  test('a host that tracks wheel changes can click week again after zooming out to month', () => {
+    function Host() {
+      const [level, setLevel] = useState<GanttZoomLevel>('week');
+      return (
+        <>
+          {levels.map((name) => (
+            <button
+              key={name}
+              type="button"
+              aria-pressed={level === name}
+              onClick={() => setLevel(name)}
+            >
+              {name}
+            </button>
+          ))}
+          <Gantt
+            project={project}
+            zoom={{ levels, default: level }}
+            onViewStateChange={(state) => {
+              if (state.zoom) setLevel(state.zoom);
+            }}
+          />
+        </>
+      );
+    }
+    const { getByRole } = render(<Host />);
+    act(() => zoomUntilLevelChanges(-1));
+    expect(activeUnit()).toBe('month');
+    expect(getByRole('button', { name: 'month', pressed: true })).toBeTruthy();
+    fireEvent.click(getByRole('button', { name: 'week' }));
+    expect(activeUnit()).toBe('week');
   });
 });
 

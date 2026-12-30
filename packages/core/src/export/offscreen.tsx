@@ -43,7 +43,10 @@ type NotExported =
   | 'onViewStateChange'
   | 'onTaskBadgeClick'
   // Not in exports yet: the capture measures rows, and these panels sit below them.
-  | 'chartPanels';
+  | 'chartPanels'
+  // Scroll room past the last bar is a screen affordance; an export ends at
+  // the project end so a PDF doesn't carry a month of blank timeline.
+  | 'leadOutDays';
 
 /** The view props the off-screen export render takes (see {@link NotExported}). */
 export type OffscreenGanttProps = Omit<GanttProps, NotExported>;

@@ -15,6 +15,7 @@ import {
   buildCustomEditableCell,
   buildEditableCell,
   ConstructionBar,
+  resolveTimelineEnd,
   resolveTimelineStart,
 } from './Gantt.js';
 import { predecessorsColumn } from './predecessors.js';
@@ -288,6 +289,24 @@ describe('resolveTimelineStart — leadInDays padding before the project start',
   test('negative / non-finite → ignored', () => {
     expect(resolveTimelineStart(start, -2)).toBe(start);
     expect(resolveTimelineStart(start, Number.NaN)).toBe(start);
+  });
+});
+
+describe('resolveTimelineEnd — leadOutDays padding after the project end', () => {
+  const end = new Date(2026, 5, 30, 17, 0);
+  test('undefined / 0 → project end unchanged (default behaviour)', () => {
+    expect(resolveTimelineEnd(end, undefined)).toBe(end);
+    expect(resolveTimelineEnd(end, 0)).toBe(end);
+  });
+  test('N days → N calendar days later, same time of day (crosses a month)', () => {
+    expect(resolveTimelineEnd(end, 31)).toEqual(new Date(2026, 6, 31, 17, 0));
+  });
+  test('absurd values are capped (no Invalid Date handed to SVAR)', () => {
+    expect(Number.isNaN(resolveTimelineEnd(end, 1e9).getTime())).toBe(false);
+  });
+  test('negative / non-finite → ignored', () => {
+    expect(resolveTimelineEnd(end, -2)).toBe(end);
+    expect(resolveTimelineEnd(end, Number.POSITIVE_INFINITY)).toBe(end);
   });
 });
 

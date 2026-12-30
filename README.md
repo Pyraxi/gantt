@@ -130,11 +130,13 @@ SVAR's free core ships Toolbar, ContextMenu, Editor, Tooltip, and zoom controls.
 ```tsx
 <Gantt
   project={project}
-  zoom={{ levels: ['day', 'week', 'month'], default: 'week' }}
+  zoom={{ levels: ['day', 'week', 'month', 'year'], default: 'week' }}
 />
 ```
 
-Named levels: `'hour' | 'day' | 'week' | 'month' | 'quarter'`. Scroll-wheel zooms between them. `default` sets the level on mount (defaults to first entry in `levels`).
+The wheel moves between the levels you include in `levels`. Choose from `hour`, `day`, `week`, `month`, `quarter` and `year`. The coarsest level, `year`, shows one column per year with a single header row (e.g. `2027`).
+
+The chart opens at `zoom.default` or the first entry in `levels` if omitted. Changing `zoom.default` switches levels after mount. For zoom buttons, keep the selected level in React state, pass it as `zoom.default`, and update it on button clicks and whenever `onViewStateChange` reports a new `state.zoom`.
 
 #### Custom tooltips
 
@@ -393,6 +395,26 @@ const { project, skipped } = importProgrammeTable(table, { dateOrder: 'dmy' });
 - **Logic:** durations (including MS Project's `3 days?` and `2 edays`), dates and predecessor text (`3FS+2d`, or P6 `A1000SS`) use the grid's own parsers. Hierarchy comes from the outline level or WBS.
 - **Placement:** a dated task with no predecessors keeps its date (start-no-earlier-than).
 - **Errors:** unreadable cells are reported in `skipped`, never guessed.
+
+#### Update from a newer file
+
+A newer MS Project file (or any parsed `Project`) becomes a reviewed set of changes against the programme you have: every row ticked by default, untick to keep what's there.
+
+```tsx
+import { applyScheduleUpdate, parseMspdi, planScheduleUpdate, ScheduleUpdateDialog } from '@pyraxi/gantt';
+
+const { project: incoming } = parseMspdi(xml);
+// Your ids aren't the file's: pair by the stored MS Project UID (first update: () => undefined, by name).
+const plan = planScheduleUpdate(current, incoming, { currentKey: (t) => storedUid(t) });
+
+<ScheduleUpdateDialog open plan={plan} onCancel={close} onApply={(accepted) => {
+  const r = applyScheduleUpdate(plan, accepted);
+  persist(r); // added / updated / removed / links…; store r.addedFrom + r.matchedPairs as UIDs
+  showConflicts(r.conflicts);
+}} />;
+```
+
+A host whose task ids aren't the file's must pass `currentKey`: `() => undefined` for the first update (tasks pair by name), then the UID stored from `addedFrom` / `matchedPairs`. Otherwise ids that merely look alike (`"12"` and UID 12) pair.
 
 #### All chrome at once
 

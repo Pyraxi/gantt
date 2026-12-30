@@ -51,6 +51,8 @@ test('<Gantt ref>.exportPNG() renders the screen’s view', async () => {
       showSlack={false}
       linkDisplay="selected"
       progressLine
+      leadInDays={7}
+      leadOutDays={31}
     />,
   );
   await ref.current?.exportPNG();
@@ -70,5 +72,8 @@ test('<Gantt ref>.exportPNG() renders the screen’s view', async () => {
   // Nothing selected on screen → no links, as on screen.
   expect(args.scheduled.links).toEqual([]);
   expect(typeof args.ganttProps.cellWidth).toBe('number');
+  // Lead-in is part of the view; lead-out is screen scroll room only.
+  expect(args.ganttProps.leadInDays).toBe(7);
+  expect(args.ganttProps).not.toHaveProperty('leadOutDays');
   expect(args.themeVars).toBeTypeOf('object');
 });

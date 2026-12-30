@@ -7,7 +7,7 @@ import { cleanup, render } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { Gantt } from './Gantt.js';
-import { type SvarScaleState, svarBarEnd, svarGhostBox } from './svar-adapter.js';
+import { type SvarScaleState, svarGhostBox } from './svar-adapter.js';
 
 type Row = { id: string | number; $x: number; $w: number };
 type Api = { getState(): SvarScaleState & { _tasks: Row[] } };
@@ -111,11 +111,7 @@ describe('svarGhostBox = where SVAR draws the baseline phantom row', () => {
       if (!live || !phantom) return;
       const snap = p.baselines[0]?.tasks.get('a');
       if (!snap) throw new Error('no snapshot');
-      const box = svarGhostBox(
-        state,
-        { start: snap.start, end: svarBarEnd(snap.start, snap.end, snap.duration, cal) },
-        live.$x,
-      );
+      const box = svarGhostBox(state, snap, live.$x);
       expect(box).toEqual({ left: phantom.$x - live.$x, width: phantom.$w });
     });
   }

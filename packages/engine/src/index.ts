@@ -113,6 +113,29 @@ export {
   type UsagePeriod,
 } from './resource-usage.js';
 export { lagMinutes, schedule } from './schedule.js';
+export type {
+  ApplyScheduleUpdateOptions,
+  LinkUpdateChanges,
+  LinkUpdatePatch,
+  LinkUpdateRow,
+  ScheduleUpdateOptions,
+  ScheduleUpdatePlan,
+  ScheduleUpdateResult,
+  ScheduleUpdateSource,
+  TaskUpdateChanges,
+  TaskUpdatePatch,
+  TaskUpdateRow,
+  UpdateField,
+  UpdateMatch,
+  UpdateTaskRef,
+} from './schedule-update.js';
+export {
+  applyScheduleUpdate,
+  DEFAULT_UPDATE_FIELDS,
+  PROGRESS_UPDATE_FIELDS,
+  planScheduleUpdate,
+  STATUS_DATE_KEY,
+} from './schedule-update.js';
 export { topologicalSort } from './topological-sort.js';
 // Data model + chrome config types
 export type {

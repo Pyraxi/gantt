@@ -56,6 +56,15 @@ export {
   readSpreadsheet,
   type SkippedImportCell,
 } from './programme-import.js';
+// "Update from file" review (planScheduleUpdate → pick rows → applyScheduleUpdate)
+export {
+  ScheduleUpdateDialog,
+  type ScheduleUpdateDialogProps,
+  type ScheduleUpdateFormatProps,
+  ScheduleUpdateReview,
+  type ScheduleUpdateReviewProps,
+  type ScheduleUpdateSide,
+} from './schedule-update-dialog.js';
 // Bolt-in structural-commit contract types (ADR-010) — the shape `onStructuralCommit`
 // emits; consumers import these to type their persistence handler.
 export type { StructuralChange, StructuralOp } from './structural-commit.js';

@@ -310,12 +310,18 @@ function ensureScheduled(p: Project, force?: boolean): Project {
   return needs ? schedule(p) : p;
 }
 
-/** ASAP and "no constraint" are the same thing (MSPDI drops ASAP on parse). */
-function sameConstraint(x: Constraint | undefined, y: Constraint | undefined): boolean {
-  const tx = x?.type ?? 'ASAP';
-  const ty = y?.type ?? 'ASAP';
-  if (tx !== ty) return false;
-  return (x?.date?.getTime() ?? null) === (y?.date?.getTime() ?? null);
+/**
+ * ASAP and "no constraint" are the same thing (MSPDI drops ASAP on parse).
+ * `sameDate` compares the dates; default: to the millisecond. @internal
+ */
+export function sameConstraint(
+  x: Constraint | undefined,
+  y: Constraint | undefined,
+  sameDate: (a: Date | undefined, b: Date | undefined) => boolean = (a, b) =>
+    (a?.getTime() ?? null) === (b?.getTime() ?? null),
+): boolean {
+  if ((x?.type ?? 'ASAP') !== (y?.type ?? 'ASAP')) return false;
+  return sameDate(x?.date, y?.date);
 }
 
 function projectFinishDelta(

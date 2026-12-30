@@ -1,6 +1,6 @@
 {
   "name": "@pyraxi/gantt",
-  "version": "1.8.1",
+  "version": "1.10.0",
   "description": "Pyraxi Schedule — an MIT React Gantt that ships a real scheduling engine (not just a renderer). MS Project interop (MSPDI). Built for construction.",
   "type": "module",
   "license": "MIT",
@@ -75,9 +75,9 @@
   },
   "dependencies": {
     "@pyraxi/cpm-engine": "workspace:*",
-    "@svar-ui/gantt-store": "^2.6.1",
-    "@svar-ui/react-core": "^2.5.0",
-    "@svar-ui/react-gantt": "^2.6.1",
+    "@svar-ui/gantt-store": "2.6.1",
+    "@svar-ui/react-core": "2.5.0",
+    "@svar-ui/react-gantt": "2.6.1",
     "exceljs": "^4.4.0",
     "html-to-image": "^1.11.13",
     "jspdf": "^4.2.1"

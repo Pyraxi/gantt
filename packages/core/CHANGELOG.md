@@ -1,5 +1,42 @@
 # construction-gantt
 
+## 1.10.0
+
+### Minor Changes
+
+- 699cdcb: The new `year` zoom level shows one column per year.
+
+  For zoom buttons, pass the selected level as `zoom.default` and update it from `onViewStateChange` to keep the buttons in sync with wheel zoom.
+
+### Patch Changes
+
+- 80a1c53: Double-clicking a grid row opens the task you first clicked, even if selecting it moves the grid under the pointer.
+- e63d440: Dragging a short bar no longer grabs an invisible link handle. When link creation is enabled, hover over the bar to reach the handle outside its right edge.
+- 45ca192: Pins SVAR React Gantt to exactly 2.6.1 (`@svar-ui/react-gantt`, `@svar-ui/gantt-store`) and `@svar-ui/react-core` to 2.5.0. The wrapper relies on SVAR 2.6.1 internals, and SVAR 2.8 removes some of them, so a lockfile refresh could otherwise pull in a version that breaks the chart.
+- 0233ccf: Task bars, baselines and Finish cells now follow the scheduled finish, even across weekends. Durations still show working days, and dragging a bar keeps the time of day at both ends.
+- Updated dependencies [699cdcb]
+  - @pyraxi/cpm-engine@1.5.0
+
+## 1.9.0
+
+### Minor Changes
+
+- 7cb2f86: New `leadOutDays` prop: calendar days of empty timeline after the project end (or after the last bar or inline baseline, if either runs later), so the chart can scroll past the last bar (for example `31` for about a month). It mirrors `leadInDays`, and the default `0` leaves the chart unchanged. It's render-only: it doesn't set `project.end`, so scheduling, float and the critical path are unaffected. PNG/PDF exports still end at the project end (`leadInDays` stays in exports). The default Today line shows when today falls in the lead-out window. Requested by CM (2026-12-10).
+- 7e9dd8a: New `<ScheduleUpdateDialog>` and `<ScheduleUpdateReview>` for updating a programme from a newer file (MS Project through `parseMspdi`, or any `Project`), built on the engine's `planScheduleUpdate` / `applyScheduleUpdate`.
+  - **Changed tasks:** each shows a Current line and an Incoming line, with the changed cells highlighted. A task paired by name says so ("matched by name under the same parent" / "matched by name").
+  - **Added and removed:** added tasks are tagged New, and removed tasks are struck through.
+  - **Other rows:** links and the status date have their own rows.
+  - **Formats:** durations and lags read as in the grid (`3d`, `4h`, `FS+2 days`), both sides of a change in the current programme's calendar; a time-only date change shows the times.
+  - **Ticking:** every row is ticked to accept by default, with Accept all / Reject all; untick a row to keep what's there. The dialog accepts everything each time it opens; a new `plan` object while it's open keeps the PM's rejections (keep `plan` memoised).
+  - **Dialog:** a native `<dialog>` modal with Cancel and "Apply N changes". It hands the accepted keys to `onApply`; pass them to `applyScheduleUpdate` and show the result's `conflicts`. `onCancel` fires once per close (Cancel, Escape, or a native close while `open` is still true), so a host that keeps it open is told again next time. Focus returns to the opener on close.
+  - **Review table:** `<ScheduleUpdateReview>` is the same table without the modal, for hosts with their own dialog chrome.
+  - **Theming:** both sit outside `<Gantt>`'s theme wrapper; define the `--wx-*` / `--cg-*` tokens at an ancestor to theme them.
+
+### Patch Changes
+
+- Updated dependencies [8dd4692]
+  - @pyraxi/cpm-engine@1.4.0
+
 ## 1.8.1
 
 ### Patch Changes

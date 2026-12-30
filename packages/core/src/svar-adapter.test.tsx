@@ -43,11 +43,23 @@ describe('toSvarZoom', () => {
   // SVAR's level index runs coarse → fine (zoom-in = index + 1), whatever the
   // config order — see resolveZoomLevels.
   const unitAt = (r: ReturnType<typeof toSvarZoom>, i = r.level ?? -1) =>
-    r.levels?.[i]?.scales[1]?.unit;
+    r.levels?.[i]?.scales.at(-1)?.unit;
 
   test('levels are ordered coarse → fine regardless of config order', () => {
     const result = toSvarZoom({ levels: ['day', 'month', 'week'] });
     expect(result.levels?.map((l) => l.scales[1]?.unit)).toEqual(['month', 'week', 'day']);
+  });
+
+  test('year opens at the coarsest level with one column and label per year', () => {
+    const result = toSvarZoom({ levels: ['day', 'week', 'month', 'year'], default: 'year' });
+    expect(result.level).toBe(0);
+    expect(result.levels?.map((l) => l.scales.at(-1)?.unit)).toEqual([
+      'year',
+      'month',
+      'week',
+      'day',
+    ]);
+    expect(result.levels?.[0]?.scales).toEqual([{ unit: 'year', step: 1, format: '%Y' }]);
   });
 
   test('default level index points to the default name', () => {
@@ -71,13 +83,16 @@ describe('toSvarZoom', () => {
     expect(unitAt(result)).toBe('day');
   });
 
-  test('each level has minCellWidth, maxCellWidth, and at least one scale', () => {
-    const result = toSvarZoom({ levels: ['hour', 'day', 'week', 'month', 'quarter'] });
-    expect(result.levels).toHaveLength(5);
-    for (const level of result.levels!) {
+  test('year precedes quarter and all levels have distinct width bands', () => {
+    const result = toSvarZoom({ levels: ['hour', 'day', 'week', 'month', 'quarter', 'year'] });
+    expect(result.levels).toHaveLength(6);
+    expect(unitAt(result, 0)).toBe('year');
+    expect(unitAt(result, 1)).toBe('quarter');
+    for (const [i, level] of result.levels!.entries()) {
       expect(level.minCellWidth).toBeGreaterThan(0);
       expect(level.maxCellWidth).toBeGreaterThan(level.minCellWidth);
-      expect(level.scales.length).toBeGreaterThanOrEqual(1);
+      expect(level.scales).toHaveLength(i === 0 ? 1 : 2);
+      if (i > 0) expect(level.maxCellWidth).toBeLessThan(result.levels![i - 1].minCellWidth);
     }
   });
 
@@ -87,7 +102,7 @@ describe('toSvarZoom', () => {
     // Repro from CM was the documented example { levels: ['day','week','month'] }.
     for (const levels of [
       ['day', 'week', 'month'],
-      ['hour', 'day', 'week', 'month', 'quarter'],
+      ['hour', 'day', 'week', 'month', 'quarter', 'year'],
     ] as const) {
       const z = toSvarZoom({ levels: [...levels] });
       for (const level of z.levels ?? []) {
@@ -225,7 +240,8 @@ describe('toSvarTask — existing behavior', () => {
     expect(result.start).toBe(t.start);
     expect(result.end).toBe(t.end);
     // No calendar → raw working-minutes preserved (test-only path).
-    expect(result.duration).toBe(540);
+    expect(result.duration).toBeUndefined();
+    expect(result.work_days).toBe(540);
     expect(result.progress).toBe(50);
     expect(result.type).toBe('task');
   });
@@ -234,7 +250,8 @@ describe('toSvarTask — existing behavior', () => {
     // standardCalendar is a 9h (540-min) working day. 1620 min = 3 days.
     const t = makeTask('d', { duration: 1620 });
     const result = toSvarTask(t, undefined, standardCalendar);
-    expect(result.duration).toBe(3);
+    expect(result.duration).toBeUndefined();
+    expect(result.work_days).toBe(3);
   });
 
   test('summary task gets open: true by default', () => {
@@ -862,7 +879,7 @@ import type { Baseline } from '@pyraxi/cpm-engine';
 import { makeBaselinePhantom } from './svar-adapter.js';
 
 describe('makeBaselinePhantom duration unit — axis-latch fix (CM 2026-07-04)', () => {
-  test('converts baseline snapshot duration from working-minutes to SVAR working-days', () => {
+  test('converts baseline snapshot duration from working-minutes to display days', () => {
     // standardCalendar = 540 working minutes/day. A 30-working-day baseline snapshot
     // stores duration in MINUTES (30 * 540 = 16200), per the engine's minute model.
     const t = makeTask('a');
@@ -878,12 +895,13 @@ describe('makeBaselinePhantom duration unit — axis-latch fix (CM 2026-07-04)',
     // MUST be 30 (days) — NOT the raw 16200 minutes. If SVAR receives 16200 it reads it
     // as day-units and its auto-scale computes an end ~40 years out (Jan 2066), which its
     // expand-only `_end` bound then latches until reload.
-    expect(phantom?.duration).toBe(30);
+    expect(phantom?.duration).toBeUndefined();
+    expect(phantom?.work_days).toBe(30);
   });
 });
 
 describe('edit-preview phantom duration unit — axis-latch fix (CM vetoed-add blow-out)', () => {
-  test('edit-preview phantom converts ghost duration from working-minutes to SVAR working-days', () => {
+  test('edit-preview phantom converts ghost duration from working-minutes to display days', () => {
     // Same defect class as the baseline-ghost axis-latch, on the live inline-edit
     // preview path. A user edits a task's (or a freshly-added task's) duration/start;
     // usePreviewEngine emits a recomputed ghost. Its duration is in engine MINUTES
@@ -909,7 +927,8 @@ describe('edit-preview phantom duration unit — axis-latch fix (CM vetoed-add b
     const preview = result.find((r) => r.is_edit_preview);
     expect(preview).toBeDefined();
     // MUST be 30 (days) — NOT the raw 16200 minutes.
-    expect(preview?.duration).toBe(30);
+    expect(preview?.duration).toBeUndefined();
+    expect(preview?.work_days).toBe(30);
   });
 });
 

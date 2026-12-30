@@ -36,7 +36,7 @@ function rowNumberById(tasks: Task[]): Map<string, number> {
  *  `+3 days`, `+4 hrs`, `+30 mins` (`e` prefix when elapsed), so editing the
  *  cell reads back the same minutes — or `+1440m` when no `minutesPerDay` is
  *  available. `lag` is working-minutes. */
-function formatLag(link: Link, minutesPerDay?: number): string {
+export function formatLag(link: Link, minutesPerDay?: number): string {
   const e = link.lagElapsed ? 'e' : '';
   if (link.lagPercent !== undefined) {
     if (link.lagPercent === 0) return '';

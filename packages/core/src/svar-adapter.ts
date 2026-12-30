@@ -7,7 +7,7 @@
 // ADR-002: SVAR types (ITask) stay here and in Gantt.tsx only — they must
 // not appear in GanttProps or in exported public types.
 
-import { defaultToolbarButtons } from '@svar-ui/gantt-store';
+import { defaultToolbarButtons, getAdder, getDiffer } from '@svar-ui/gantt-store';
 import type { ITask, IZoomConfig } from '@svar-ui/react-gantt';
 
 // ---------------------------------------------------------------------------
@@ -86,15 +86,13 @@ export interface SvarTaskWithComputed extends ITask {
    * isn't in the consumer's project, so it's read-only.
    */
   is_group_row?: boolean;
-  /**
-   * Same-row baseline (baselineRender='inline'): its dates, as SVAR would draw
-   * them (end per {@link svarBarEnd}). The bar template places it with SVAR's
-   * own scale ({@link svarGhostBox}) — the scale only exists at render.
-   */
-  /** `Task.durationElapsed`: `duration` here is 24 h days, not working days. */
+  /** Display days, kept separate from SVAR's mutable calendar duration. */
+  work_days?: number;
   /** Working minutes in a day of the task's own calendar, when it isn't the default's (pills). */
   day_minutes?: number;
+  /** Elapsed durations use 24-hour days. */
   duration_elapsed?: boolean;
+  /** Scheduled baseline dates for same-row placement with svarGhostBox. */
   baseline_inline?: { start: Date; end: Date };
   /** Consumer carry-through bag (`Task.extra`), threaded so the hover tooltip can
    *  read host-app fields the engine doesn't model (e.g. assignee, trade). */
@@ -237,7 +235,7 @@ export function svarPartialToTask(partial: Partial<ITask>, projectStart: Date): 
  * A timing change (start/end) pins the task to `manual` — MS Project semantics:
  * dragging a bar fixes its dates, and auto successors cascade off the new finish.
  * Non-timing fields (text/progress) pass through untouched. SVAR's `duration` is
- * in working-DAYS (our model is working-minutes) and is redundant with start/end
+ * in calendar days (our model is working-minutes) and is redundant with start/end
  * for drags/resizes, so it is intentionally dropped — the engine re-derives
  * working-minutes duration from the pinned dates.
  */
@@ -249,6 +247,69 @@ export function svarUpdateToPatch(delta: Partial<ITask>): TaskEditPatch {
   if (typeof delta.progress === 'number') patch.progress = delta.progress;
   if (patch.start !== undefined || patch.end !== undefined) patch.scheduleMode = 'manual';
   return patch;
+}
+
+const calendarDays = getDiffer('day');
+const addDays = getAdder('day');
+
+// Keys the Editor sends with every row that say nothing about what the user edited.
+const NON_EDIT_KEYS = new Set(['start', 'end', 'duration', 'unscheduled', 'data']);
+
+/** Whether the Editor changed a field we don't map (Description, Type, a custom key). */
+function otherFieldChanged(task: Partial<ITask>, current: ITask): boolean {
+  const cur = current as Record<string, unknown>;
+  return Object.entries(task).some(
+    ([key, value]) =>
+      !key.startsWith('$') &&
+      !NON_EDIT_KEYS.has(key) &&
+      (value instanceof Date
+        ? !(cur[key] instanceof Date) || (cur[key] as Date).getTime() !== value.getTime()
+        : value !== cur[key]),
+  );
+}
+
+// Editor.jsx sends the whole row after prepareEditTask, without the edited key.
+// Discard a rebuilt finish only alongside another change: an end-only edit
+// may intentionally set the finish to the same hour as the start.
+function directEditDelta(task: Partial<ITask>, current: ITask): Partial<ITask> {
+  const delta: Partial<ITask> = {};
+  if (task.text !== undefined && task.text !== current.text) delta.text = task.text;
+  if (task.progress !== undefined && task.progress !== current.progress)
+    delta.progress = task.progress;
+  if (task.start instanceof Date && task.start.getTime() !== current.start?.getTime()) {
+    delta.start = task.start;
+  }
+  if (task.end instanceof Date && task.end.getTime() !== current.end?.getTime())
+    delta.end = task.end;
+
+  // For a same-day row prepareEditTask clears end on a start change, then
+  // falls back from zero calendar days to one. Custom editors may omit duration.
+  const sameDuration =
+    task.duration === undefined ||
+    task.duration === current.duration ||
+    (delta.start && current.duration === 0 && task.duration === 1);
+  // Only the Editor's whole-row payload (it always carries `duration`) has a
+  // rebuilt end; a host's raw `{ start, end }` pair is taken as given.
+  const rebuilt =
+    task.duration !== undefined &&
+    task.start instanceof Date &&
+    delta.end &&
+    sameDuration &&
+    delta.end.getTime() === addDays(task.start, current.duration || 1).getTime();
+  if (
+    rebuilt &&
+    (delta.start ||
+      delta.text !== undefined ||
+      delta.progress !== undefined ||
+      otherFieldChanged(task, current))
+  ) {
+    delete delta.end;
+  }
+  if (delta.start && current.start && current.end && sameDuration && !delta.end) {
+    // Shift by local dates so crossing a daylight-saving boundary keeps the finish hour.
+    delta.end = addDays(current.end, calendarDays(delta.start, current.start));
+  }
+  return delta;
 }
 
 /**
@@ -265,24 +326,18 @@ export function svarUpdateToPatch(delta: Partial<ITask>): TaskEditPatch {
 export function resolveDirectEdit(
   delta: Partial<ITask>,
   hasHandler: boolean,
+  current?: ITask,
 ): TaskEditPatch | null {
   if (!hasHandler) return null;
-  const patch = svarUpdateToPatch(delta);
+  const patch = svarUpdateToPatch(current ? directEditDelta(delta, current) : delta);
   return Object.keys(patch).length > 0 ? patch : null;
 }
 
 /**
  * Whether a SVAR `update-task` event is a bar drag / resize / move.
  *
- * SVAR encodes the displacement of a drag in `ev.diff` (whole scale columns) and
- * leaves `ev.task` holding the task's ORIGINAL dates — it only shifts them inside
- * its own store reducer, which runs AFTER `intercept` handlers. So a drag event
- * cannot be bridged at intercept time: the new dates don't exist yet, and reading
- * `ev.task` there yields an original→original no-op patch (dirty fires, zero
- * positional delta, no cascade — Finding-A). Drag events are instead bridged in
- * an `on('update-task')` handler, which runs after the reducer has rewritten
- * `ev.task` to the computed (shifted) task. Direct field / Editor-modal edits
- * carry real values in `ev.task` and no `diff`, so they bridge at intercept time.
+ * The displacement stays defined even when already applied to the dates.
+ * Direct field and editor-modal edits have no diff.
  */
 export function isSvarDragEvent(ev: { diff?: unknown }): boolean {
   return ev.diff !== undefined && ev.diff !== null;
@@ -298,64 +353,66 @@ export function isSvarDragEvent(ev: { diff?: unknown }): boolean {
 type ZoomLevelConfig = {
   minCellWidth: number;
   maxCellWidth: number;
-  headerUnit: string;
-  headerFormat: string;
-  rowUnit: string;
-  rowFormat: string;
+  scales: { unit: string; format: string }[];
 };
 
 // Each scale MUST carry a `format` — SVAR's scale formatter calls
 // String.prototype.replace on it, so an undefined format crashes the renderer
 // (the CM zoom-crash bug). Format tokens mirror SVAR's own defaults
 // (`%F %Y`, `%j`, …) so the labels render exactly like the base component.
-const ZOOM_LEVEL_CONFIGS: Record<string, ZoomLevelConfig> = {
+const ZOOM_LEVEL_CONFIGS: Record<GanttZoomLevel, ZoomLevelConfig> = {
   // F4 fix: hour and day have distinct bands to prevent scroll-wheel oscillation.
   // Level order is coarse → fine (see resolveZoomLevels), so zooming out from
   // hour steps to day, and zooming in from day steps to hour.
   hour: {
     minCellWidth: 5,
     maxCellWidth: 19,
-    headerUnit: 'day',
-    headerFormat: '%M %j',
-    rowUnit: 'hour',
-    rowFormat: '%H:%i',
+    scales: [
+      { unit: 'day', format: '%M %j' },
+      { unit: 'hour', format: '%H:%i' },
+    ],
   },
   day: {
     minCellWidth: 20,
     maxCellWidth: 59,
-    headerUnit: 'month',
-    headerFormat: '%F %Y',
-    rowUnit: 'day',
-    rowFormat: '%j',
+    scales: [
+      { unit: 'month', format: '%F %Y' },
+      { unit: 'day', format: '%j' },
+    ],
   },
   week: {
     minCellWidth: 60,
     maxCellWidth: 119,
-    headerUnit: 'month',
-    headerFormat: '%F %Y',
-    rowUnit: 'week',
-    rowFormat: '%M %j',
+    scales: [
+      { unit: 'month', format: '%F %Y' },
+      { unit: 'week', format: '%M %j' },
+    ],
   },
   month: {
     minCellWidth: 120,
     maxCellWidth: 239,
-    headerUnit: 'year',
-    headerFormat: '%Y',
-    rowUnit: 'month',
-    rowFormat: '%M',
+    scales: [
+      { unit: 'year', format: '%Y' },
+      { unit: 'month', format: '%M' },
+    ],
   },
   quarter: {
     minCellWidth: 240,
     maxCellWidth: 479,
-    headerUnit: 'year',
-    headerFormat: '%Y',
-    rowUnit: 'quarter',
-    rowFormat: '%M',
+    scales: [
+      { unit: 'year', format: '%Y' },
+      { unit: 'quarter', format: '%M' },
+    ],
+  },
+  year: {
+    minCellWidth: 480,
+    maxCellWidth: 959,
+    scales: [{ unit: 'year', format: '%Y' }],
   },
 };
 
 // Fallback used when an unknown level name is passed.
-const ZOOM_FALLBACK = ZOOM_LEVEL_CONFIGS.week as ZoomLevelConfig;
+const ZOOM_FALLBACK = ZOOM_LEVEL_CONFIGS.week;
 
 /**
  * Convert a construction-gantt GanttZoomConfig (agnostic named levels) to
@@ -366,7 +423,7 @@ const ZOOM_FALLBACK = ZOOM_LEVEL_CONFIGS.week as ZoomLevelConfig;
  * `dir = +1`, so its levels must run coarse → fine. Config order is free-form
  * (the documented example is `['day', 'week', 'month']`), so sort it.
  */
-const ZOOM_COARSE_TO_FINE: readonly string[] = ['quarter', 'month', 'week', 'day', 'hour'];
+const ZOOM_COARSE_TO_FINE: readonly string[] = ['year', 'quarter', 'month', 'week', 'day', 'hour'];
 const zoomRank = (name: string): number => {
   const i = ZOOM_COARSE_TO_FINE.indexOf(name);
   return i >= 0 ? i : ZOOM_COARSE_TO_FINE.indexOf('week'); // unknown → week (ZOOM_FALLBACK)
@@ -391,14 +448,11 @@ export function toSvarZoom(config: GanttZoomConfig): IZoomConfig {
   return {
     level: index >= 0 ? index : Math.max(0, levels.indexOf(configured as GanttZoomLevel)),
     levels: levels.map((name) => {
-      const cfg = ZOOM_LEVEL_CONFIGS[name as string] ?? ZOOM_FALLBACK;
+      const cfg = ZOOM_LEVEL_CONFIGS[name] ?? ZOOM_FALLBACK;
       return {
         minCellWidth: cfg.minCellWidth,
         maxCellWidth: cfg.maxCellWidth,
-        scales: [
-          { unit: cfg.headerUnit, step: 1, format: cfg.headerFormat },
-          { unit: cfg.rowUnit, step: 1, format: cfg.rowFormat },
-        ],
+        scales: cfg.scales.map((scale) => ({ ...scale, step: 1 })),
       };
     }),
   };
@@ -713,6 +767,23 @@ export function buildRowStyleCss(
   return `${sel}{font-weight:600;}`;
 }
 
+/**
+ * One pass of SVAR 2.6.1's normalizeDates.ts for the dated, duration-free
+ * rows from buildSvarTasks. Summaries already have bounds. The open build
+ * measures split rows across those bounds and leaves their segments alone.
+ */
+export function normalizeSvarDates(rows: ITask[]): void {
+  for (const row of rows) {
+    if (row.unscheduled) continue;
+    if (row.type === 'milestone') {
+      row.duration = 0;
+      row.end = undefined;
+    } else if (row.start && row.end) {
+      row.duration = calendarDays(row.end, row.start);
+    }
+  }
+}
+
 export function toSvarTask(
   t: Task,
   baseline: Baseline | undefined,
@@ -731,10 +802,8 @@ export function toSvarTask(
     text: t.text,
     start: t.start,
     end: t.end,
-    // Display duration in working days (SVAR's grid unit), not our internal
-    // working-minutes. Only convert when a calendar is supplied (the real
-    // render path); the test-only undefined-calendar path keeps raw minutes.
-    duration: svarDays(t.duration, calendar, t.durationElapsed),
+    // Supplying duration makes SVAR replace the scheduled end with start + calendar days.
+    work_days: svarDays(t.duration, calendar, t.durationElapsed),
     progress: t.progress,
     type: t.type,
     parent: t.parent,
@@ -861,7 +930,7 @@ export function buildSvarTasks(
         if (snap && t.type !== 'milestone') {
           live.baseline_inline = {
             start: snap.start,
-            end: svarBarEnd(snap.start, snap.end, snap.duration, calendar, t.durationElapsed),
+            end: snap.end,
           };
         }
         continue;
@@ -885,37 +954,7 @@ export function buildSvarTasks(
 // Phantom row helpers
 // ---------------------------------------------------------------------------
 
-/**
- * The end SVAR draws a bar to, given what the phantom-row path hands it: SVAR
- * recomputes `end = start + duration` whole calendar days (`durationUnit:
- * 'day'`, no calendar), keeping `end` only when the day count rounds to 0. The
- * inline ghost uses the same rule, so an unchanged task's ghost matches its bar.
- */
-export function svarBarEnd(
-  start: Date,
-  end: Date,
-  durationMinutes: number,
-  calendar: Calendar | undefined,
-  elapsed = false,
-): Date {
-  const days = calendar ? svarDays(durationMinutes, calendar, elapsed) : 0;
-  if (days <= 0) return end;
-  return new Date(
-    start.getFullYear(),
-    start.getMonth(),
-    start.getDate() + days,
-    start.getHours(),
-    start.getMinutes(),
-    start.getSeconds(),
-    start.getMilliseconds(),
-  );
-}
-
-/**
- * A duration as SVAR's whole days (its `durationUnit`): working days of the
- * calendar, or 24 h days for an elapsed duration. No calendar (test path):
- * raw minutes.
- */
+/** Display days (24 h for elapsed durations), or raw minutes without a calendar. */
 export function svarDays(
   minutes: number,
   calendar: Calendar | undefined,
@@ -979,11 +1018,7 @@ export function makeBaselinePhantom(
     text: formatBaselineLabel(baseline),
     start: snap.start,
     end: snap.end,
-    // Convert working-MINUTES → SVAR working-DAYS, same as `toSvarTask` does for live
-    // rows. Passing raw minutes here made SVAR read e.g. 16200 as ~16200 day-units and
-    // auto-scale an end ~40 years out (Jan 2066), which its expand-only `_end` bound then
-    // latched until reload (CM axis-latch bug, 2026-07-04).
-    duration: svarDays(snap.duration, calendar, t.durationElapsed),
+    work_days: svarDays(snap.duration, calendar, t.durationElapsed),
     progress: 0,
     type: 'task',
     parent: t.parent,
@@ -1007,12 +1042,7 @@ export function makeEditPreviewPhantom(
     text: 'Preview',
     start: ghostTask.start,
     end: ghostTask.end,
-    // Convert working-MINUTES → SVAR working-DAYS, same as `toSvarTask` and
-    // `makeBaselinePhantom`. Forwarding raw minutes made SVAR read e.g. 16200 as
-    // ~16200 day-units and auto-scale an end ~40 years out (Jan 2066), which its
-    // expand-only `_end` bound then latched until reload — the CM "vetoed-add"
-    // axis blow-out (editing a freshly-added task drives this preview).
-    duration: svarDays(ghostTask.duration, calendar, ghostTask.durationElapsed),
+    work_days: svarDays(ghostTask.duration, calendar, ghostTask.durationElapsed),
     progress: 0,
     type: 'task',
     parent: liveTask.parent,

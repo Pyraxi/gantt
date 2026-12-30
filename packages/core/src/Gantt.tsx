@@ -6,6 +6,7 @@
 // is a private implementation detail. If we ever swap renderers (per
 // ADR-002's seam), this file is the only consumer-facing change.
 
+import { defaultColumns, getAdder } from '@svar-ui/gantt-store';
 import {
   type IApi,
   type IColumnConfig,
@@ -154,6 +155,7 @@ import {
   isPhantomRow,
   isPhantomRowId,
   isSvarDragEvent,
+  normalizeSvarDates,
   projectHasSplitTasks,
   projectHasUnscheduledTasks,
   resolveDirectEdit,
@@ -396,6 +398,17 @@ export interface GanttProps {
    * further back to the scale unit boundary.
    */
   leadInDays?: number;
+  /**
+   * Calendar days of empty timeline shown after the project end (or the last
+   * bar or inline baseline, if either runs later), so the chart can scroll
+   * past the last bar (for example `31` for about a month). Default
+   * `0` (unchanged). Render-only: scheduling, float, the critical path and
+   * exports are unaffected (it doesn't touch `project.end`, and PNG/PDF exports
+   * end where they did; unlike `leadInDays`, which exports keep). The default Today line shows when today falls in
+   * the lead-out window. Coarse zoom levels may snap the visible end further
+   * out to the scale unit boundary.
+   */
+  leadOutDays?: number;
   /**
    * Render-only visibility filter. When set, only tasks whose `id` is in
    * the set are rendered. **CPM still runs on the full task set** — hidden
@@ -710,7 +723,9 @@ function useDragLink() {
   dragRef.current = dragState;
 
   const onBarMouseDown = useCallback((sourceId: TaskId, e: React.MouseEvent) => {
+    if (e.button !== 0) return;
     e.preventDefault();
+    e.stopPropagation();
     setDragState(startDrag(sourceId, e.clientX, e.clientY));
   }, []);
 
@@ -797,6 +812,7 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
     onCellEdit,
     boldSummaryRows = true,
     leadInDays,
+    leadOutDays,
     zoom,
     tooltip,
     editor: editorProp,
@@ -1092,27 +1108,30 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
     const resolver = createCalendarResolver(scheduled);
     return (t: Task) => resolver.effectiveFor(t).calendar;
   }, [scheduled]);
-  const svarTasks: ITask[] = useMemo(
-    () =>
-      buildSvarTasks(
-        renderableTasks,
-        resolvedBaselines,
-        calendar,
-        ghostBarsEnabled,
-        editGhostProject ?? undefined,
-        baselineRender ?? 'row',
-        calendarOf,
-      ),
-    [
+  const svarTasks: ITask[] = useMemo(() => {
+    const rows = buildSvarTasks(
       renderableTasks,
       resolvedBaselines,
       calendar,
       ghostBarsEnabled,
-      editGhostProject,
-      baselineRender,
+      editGhostProject ?? undefined,
+      baselineRender ?? 'row',
       calendarOf,
-    ],
-  );
+    );
+    // SVAR 2.6 parses in render and again in an effect. On the second pass
+    // its derived calendar duration overwrites the finish on project updates.
+    // Normalize once (including milestones) and pass precomputed dates below.
+    normalizeSvarDates(rows);
+    return rows;
+  }, [
+    renderableTasks,
+    resolvedBaselines,
+    calendar,
+    ghostBarsEnabled,
+    editGhostProject,
+    baselineRender,
+    calendarOf,
+  ]);
   // Only 'selected' link display depends on the selection: a selection change
   // in any other mode (e.g. with taskPath on) must not hand SVAR a new links
   // array, which it re-parses (~220 ms at 5k links).
@@ -1188,9 +1207,16 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
   // before the project start / after its end is clipped off the chart.
   const inlineSpan = useMemo(() => inlineBaselineSpan(svarTasks), [svarTasks]);
   const projectEnd = useMemo(() => {
-    const end = getProjectEnd(scheduled);
-    return inlineSpan && inlineSpan.end > end ? inlineSpan.end : end;
-  }, [scheduled, inlineSpan]);
+    let end = getProjectEnd(scheduled);
+    if (inlineSpan && inlineSpan.end > end) end = inlineSpan.end;
+    if (!leadOutDays || !(leadOutDays > 0)) return end;
+    // Lead-out counts from the last thing drawn: a bar overrunning a
+    // `project.end` anchor, or a baseline ghost, would otherwise swallow it.
+    // (+1 day, the same cushion getProjectEnd gives the last bar.)
+    const lastBar = getLatestTaskEnd(scheduled);
+    const barEnd = lastBar ? new Date(lastBar.getTime() + 24 * 60 * 60 * 1000) : undefined;
+    return resolveTimelineEnd(barEnd && barEnd > end ? barEnd : end, leadOutDays);
+  }, [scheduled, inlineSpan, leadOutDays]);
   const timelineStart = useMemo(() => {
     const start = resolveTimelineStart(scheduled.start, leadInDays);
     return inlineSpan && inlineSpan.start < start ? inlineSpan.start : start;
@@ -1586,20 +1612,30 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
     };
   }, [editMode, gridClipboard]);
 
-  // SVAR's grid focuses its table box on every mousedown, without
-  // preventScroll. When the box runs past the viewport (a gantt in the page
-  // flow, or one taller than the window), the browser scrolls the page between
-  // the two clicks of a double-click, so the second lands on another row and
-  // opens that task's editor (CM, 2026-11-09). Capture runs before SVAR's
-  // handler, so its focus call gets preventScroll. Pinned to
-  // @svar-ui/react-grid 2.6.1 (dist ~line 1324, the body's onMouseDown):
-  // re-check on an SVAR upgrade.
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    el.addEventListener('mousedown', focusGridWithoutScroll, true);
-    return () => el.removeEventListener('mousedown', focusGridWithoutScroll, true);
-  }, []);
+  // Selection may shift another row under a stationary pointer. Remember the
+  // first press, but only redirect show-editor during an actual grid dblclick.
+  const gridPress = useRef<GridPress | null>(null);
+  const gridEdit = useRef<{ id: TaskId; event: MouseEvent } | null>(null);
+  function captureGridMouseDown({ nativeEvent: event }: React.MouseEvent) {
+    gridEdit.current = null;
+    const target = event.target instanceof Element ? event.target : null;
+    focusGridWithoutScroll(target?.closest('.wx-table-box'));
+    focusGridWithoutScroll(target?.closest('.wx-cell[data-row-id]'));
+    const id = gridRowId(event);
+    if (id == null) gridPress.current = null;
+    else if (!matchesPress(gridPress.current, event)) {
+      gridPress.current = { id, x: event.clientX, y: event.clientY, time: event.timeStamp };
+    }
+  }
+
+  function captureGridDoubleClick({ nativeEvent: event }: React.MouseEvent) {
+    const first = gridPress.current;
+    gridPress.current = null;
+    gridEdit.current =
+      first && gridRowId(event) != null && matchesPress(first, event)
+        ? { id: first.id, event }
+        : null;
+  }
 
   /** Scroll SVAR's chart so row `index` (in visible order) is inside the rows viewport. */
   function scrollRowIntoView(api: IApi, fromCell: Element, index: number) {
@@ -1671,7 +1707,7 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
         editStateRef,
         onTaskEditRef,
         col.render,
-        // SVAR grid rows carry `duration` in working DAYS (toSvarTask converts it
+        // SVAR grid rows carry `work_days` in working DAYS (toSvarTask converts it
         // when a calendar is present); pass the day length so the duration cell
         // displays/seeds in real units instead of feeding days to the
         // minutes-based formatter (a 3-day task must not read "3m").
@@ -1682,7 +1718,7 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
   };
 
   // Convert our SVAR-agnostic GanttColumn[] to SVAR's IColumnConfig[].
-  // undefined → don't pass columns to SVAR (use SVAR defaults).
+  // undefined → SVAR defaults with the working-day duration getter.
   // [] → pass false to SVAR (hide grid entirely).
   // [...] → convert each column.
   // In editMode, inject interactive cell renderers for known editable fields.
@@ -1697,7 +1733,11 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
       return visible.map(buildDisplayColumn);
     }
     if (!editMode) {
-      if (columns === undefined) return undefined;
+      if (columns === undefined) {
+        return defaultColumns.map((col) =>
+          col.id === 'duration' ? { ...col, getter: displayDays } : col,
+        );
+      }
       if (columns.length === 0) return false;
       return columns.map((c) => toSvarColumn(c, minutesPerDay));
     }
@@ -1713,6 +1753,7 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
     displayOptionsBaseColumns,
   ]);
 
+  const canCreateLink = onLinkCreate != null;
   const taskTemplate = useMemo(() => {
     // Default: no template → SVAR renders its native Willow bars (clean two-tone
     // capsule, label beside the bar, native progress). Critical-path is conveyed
@@ -1739,7 +1780,7 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
         style={{ position: 'relative', width: '100%', height: '100%' }}
       >
         <ConstructionBar data={data} showSlack={effectiveSlack} />
-        {!data.is_baseline_ghost && !data.is_edit_preview && (
+        {canCreateLink && !data.is_baseline_ghost && !data.is_edit_preview && (
           // biome-ignore lint/a11y/noStaticElementInteractions: drag handle — pointer-down initiates link drag; keyboard alternative (Escape) handled at window level
           <div
             className="construction-gantt-drag-handle"
@@ -1752,7 +1793,7 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
       </div>
     );
     return EditableBar as FC<{ data: ITask }>;
-  }, [editMode, ghostBarsEnabled, onBarMouseDown, effectiveSlack]);
+  }, [editMode, ghostBarsEnabled, onBarMouseDown, effectiveSlack, canCreateLink]);
 
   // What an export renders: the screen's view at the moment of export (the
   // effective toggles and columns, the zoom level, the selection), read at
@@ -1875,7 +1916,7 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
       if (!tooltipFn) return <ConstructionTooltip data={svar} />;
       // Custom tooltip: map SVAR ITask back to our Task shape (display fields +
       // the carry-through `extra` and `deadline`). scheduleMode is a display-only
-      // sentinel; duration is in SVAR working-days, not engine minutes.
+      // sentinel; duration is in working days, not engine minutes.
       const task: Task = {
         id: data.id as TaskId,
         text: (data.text as string) ?? '',
@@ -1883,7 +1924,7 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
         scheduleMode: 'auto',
         start: data.start as Date,
         end: data.end as Date,
-        duration: (data.duration as number) ?? 0,
+        duration: displayDays(svar),
         progress: (data.progress as number) ?? 0,
         parent: data.parent as TaskId | undefined,
         ...(svar.extra !== undefined ? { extra: svar.extra } : {}),
@@ -1904,6 +1945,12 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
   // the first paint with api=undefined without crashing or remounting the Gantt.
   const ganttElement = (
     <SvarGantt
+      // SVAR's precomputed-date flag skips both in-place parseTaskDates passes,
+      // which would otherwise rebuild each `end` as start + whole calendar days.
+      // `_export` is private: pinned to @svar-ui/react-gantt 2.6.1
+      // (src/components/Gantt.jsx, the parseTaskDates effect); re-check on an
+      // SVAR upgrade. engine-finish.dom.test.tsx fails if it stops working.
+      {...{ _export: true }}
       tasks={svarTasks}
       links={svarLinks}
       // Stable reference: SVAR's wrapper defaults `selected` to a fresh [] each
@@ -1960,6 +2007,11 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
         // of editMode — like select-task, this is a routing gesture, not a
         // structural mutation.
         api.intercept('show-editor', (ev: { id?: TaskId | null }) => {
+          const edit = gridEdit.current;
+          gridEdit.current = null;
+          // A stopped dblclick may never reach our bubble handler. Only its
+          // synchronous show-editor can consume the override, never a later edit.
+          if (edit && edit.event.eventPhase !== Event.NONE && ev.id != null) ev.id = edit.id;
           // A phantom ghost row is not editable — veto SVAR's built-in Editor and
           // don't route it to the consumer's editor either.
           if (isVirtualIdRef.current(ev.id)) return false;
@@ -1976,31 +2028,28 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
           //
           // Two entry points, one pipeline.
           //
-          // Bar DRAG / RESIZE / MOVE: SVAR encodes the displacement in `ev.diff`
-          // (scale columns) and leaves `ev.task` holding the ORIGINAL dates — it
-          // shifts them only in its own store reducer, which runs *after* intercept
-          // handlers. Bridging such an event at intercept time reads the unchanged
-          // dates and produces an original→original no-op: the edit fires (dirty)
-          // but with zero positional delta, so nothing cascades (Finding-A). So we
-          // let drags pass through intercept (return true), let SVAR's reducer
-          // compute the new dates (it rewrites `ev.task` to the computed task), and
-          // bridge the *computed* dates in the `on('update-task')` handler below.
+          // Drag events carry original dates and a displacement. Let the store
+          // apply the update, then bridge the resulting row in the on-handler.
           //
-          // Direct field / Editor-modal edits: `ev.task` already carries real
-          // values and no `diff`. Intercept-and-own — return false to veto SVAR's
+          // Direct field / Editor-modal edits have no `diff`. Compare with
+          // the live row before SVAR applies the update. Return false to veto SVAR's
           // optimistic mutation and route through onTaskEdit, keeping our engine the
           // single source of truth (ADR-005). A timing change pins the task to
           // manual (svarUpdateToPatch) so auto successors cascade off the new dates.
           // Unmappable deltas (e.g. duration-only, no dates) yield an empty patch —
           // let SVAR handle those.
           type SvarUpdateEvent = { id: TaskId; task: Partial<ITask>; diff?: unknown };
-          const bridgeUpdate = (ev: SvarUpdateEvent) => {
+          const bridgeUpdate = (ev: SvarUpdateEvent, current?: ITask) => {
             // Fall through to SVAR's native handling when no consumer handler is
             // wired (or the delta maps to nothing) — matching the structural
             // intercepts below. Vetoing an unwired edit turns the gesture into a
             // silent no-op instead of letting SVAR apply it (F3).
-            const patch = resolveDirectEdit(ev.task, onTaskEditRef.current != null);
-            if (!patch) return false;
+            const hasHandler = onTaskEditRef.current != null;
+            const patch = resolveDirectEdit(ev.task, hasHandler, current);
+            // A wired edit we can't map (e.g. Type in the built-in Editor) is
+            // vetoed, not left to SVAR: its store must not drift from the
+            // engine's project (ADR-005).
+            if (!patch) return hasHandler && current !== undefined;
             onTaskEditRef.current?.(ev.id, patch);
             return true;
           };
@@ -2008,11 +2057,35 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
             // A drag/edit on a phantom ghost row has no real task behind it —
             // veto SVAR's mutation and never bridge it to onTaskEdit.
             if (isVirtualIdRef.current(ev.id)) return false;
-            // Drags carry a diff → defer to SVAR's reducer + the on-handler below.
-            if (isSvarDragEvent(ev)) return true;
+            if (isSvarDragEvent(ev)) {
+              // SVAR normally rebuilds the end from a whole-day duration, which
+              // can even be zero for a full shift. Apply its displacement to
+              // each dragged endpoint instead. A resize supplies only one.
+              const row = api.getTask(ev.id);
+              const unit = api.getState()._scales?.lengthUnit;
+              if (
+                row?.type === 'task' &&
+                !row.segments &&
+                row.start &&
+                row.end &&
+                unit &&
+                typeof ev.diff === 'number' &&
+                ev.diff
+              ) {
+                const add = getAdder(unit);
+                const { start, end } = ev.task;
+                ev.task = {
+                  start: start ? add(start, ev.diff) : row.start,
+                  end: end ? add(end, ev.diff) : row.end,
+                };
+                // Keep the drag marker for the on-handler, with no further shift.
+                ev.diff = 0;
+              }
+              return true;
+            }
             // Direct edit: bridge now and veto SVAR's optimistic mutation
             // (bridgeUpdate returns true when it bridged → veto by returning false).
-            return !bridgeUpdate(ev);
+            return !bridgeUpdate(ev, api.getTask(ev.id));
           });
           api.on('update-task', (ev: SvarUpdateEvent) => {
             // Runs after SVAR's reducer shifted the dates and rewrote `ev.task`.
@@ -2160,6 +2233,11 @@ export const Gantt = forwardRef<GanttHandle, GanttProps>(function Gantt(
     // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard alternative (Delete key) is out of scope for v0.4; Escape already handled in drag listener
     <div
       ref={containerRef}
+      onMouseDownCapture={captureGridMouseDown}
+      onDoubleClickCapture={captureGridDoubleClick}
+      onDoubleClick={() => {
+        gridEdit.current = null;
+      }}
       className={ganttScopeClass}
       style={{ display: 'flex', flexDirection: 'column', position: 'relative', height }}
       onClick={
@@ -2630,7 +2708,7 @@ const tooltipDim: CSSProperties = { opacity: 0.85 };
 
 /**
  * Built-in hover tooltip (the default when `GanttProps.tooltip` is omitted).
- * Reads the SVAR display fields directly — `duration` is already in working-days,
+ * Reads the SVAR display fields directly — `work_days` is already in working-days,
  * computed flags are snake_case. Shows title, date range (or a single date for a
  * milestone), working days, % / status, an assignee if `extra` carries one, and
  * critical-path / past-deadline flags. A consumer `tooltip` fn overrides this.
@@ -2639,7 +2717,7 @@ export const ConstructionTooltip: FC<{ data: SvarTaskWithComputed }> = ({ data }
   const start = data.start instanceof Date ? formatShortDate(data.start) : '';
   const end = data.end instanceof Date ? formatShortDate(data.end) : '';
   const isMilestone = data.type === 'milestone';
-  const days = typeof data.duration === 'number' ? data.duration : 0;
+  const days = displayDays(data);
   const pct = Math.max(0, Math.min(100, data.progress ?? 0));
   const status = pct >= 100 ? 'Complete' : pct > 0 ? `In progress (${pct}%)` : 'Not started';
   const assignee = pickAssignee(data.extra);
@@ -2686,6 +2764,14 @@ function dependencyTypeToSvar(t: DependencyType): ILink['type'] {
 // Re-exported for tests that import from ./Gantt directly (Gantt.test.tsx).
 // Implementations now live in svar-adapter.ts.
 export { buildSvarTasks, formatBaselineLabel, formatShortDate } from './svar-adapter.js';
+
+function getLatestTaskEnd(p: Project): Date | undefined {
+  let latestMs = Number.NEGATIVE_INFINITY;
+  for (const t of p.tasks) {
+    if (t.end.getTime() > latestMs) latestMs = t.end.getTime();
+  }
+  return Number.isFinite(latestMs) ? new Date(latestMs) : undefined;
+}
 
 function getProjectEnd(p: Project): Date {
   if (p.end) return p.end;
@@ -2786,18 +2872,20 @@ function toSvarColumn(c: GanttColumn, minutesPerDay?: number): IColumnConfig {
     const Render = c.render;
     // Consumer render output is passed through untouched — it owns its own
     // layout (e.g. padded pills that truncate themselves); wrapping it would clip it.
-    cell = (props: { row: unknown }) => <Render task={props.row as Task} />;
-  } else if (c.field) {
-    const field = c.field;
+    cell = (props: { row: unknown }) => (
+      <Render task={displayTask(props.row as SvarTaskWithComputed)} />
+    );
+  } else if (c.field || c.id === 'duration') {
+    const field = c.field ?? 'duration';
     cell = (props: { row: unknown }) => {
       const task = props.row as Task;
-      const value = task[field as keyof Task];
-      if (value === undefined || value === null) return <span />;
-      if (value instanceof Date) return <CellText>{formatShortDate(value)}</CellText>;
-      if (field === 'duration' && typeof value === 'number') {
+      if (field === 'duration') {
         const row = props.row as SvarTaskWithComputed;
         return <CellText>{durationText(row, row.day_minutes ?? minutesPerDay)}</CellText>;
       }
+      const value = task[field as keyof Task];
+      if (value === undefined || value === null) return <span />;
+      if (value instanceof Date) return <CellText>{formatShortDate(value)}</CellText>;
       return <CellText>{String(value)}</CellText>;
     };
   }
@@ -2805,6 +2893,7 @@ function toSvarColumn(c: GanttColumn, minutesPerDay?: number): IColumnConfig {
   const config: IColumnConfig = {
     id: c.id,
     header: c.header,
+    ...(c.id === 'duration' || c.field === 'duration' ? { getter: displayDays } : {}),
     ...(c.width !== undefined ? { width: c.width } : {}),
     ...(c.align !== undefined ? { align: c.align } : {}),
     ...(cell !== undefined ? { cell } : {}),
@@ -2886,15 +2975,38 @@ function stopToGrid(e: { stopPropagation(): void }) {
   e.stopPropagation();
 }
 
-const noScrollBoxes = new WeakSet<HTMLElement>();
+interface GridPress {
+  id: TaskId;
+  x: number;
+  y: number;
+  time: number;
+}
 
-/** Mousedown capture: the grid table box under the pointer focuses with preventScroll. */
-function focusGridWithoutScroll(e: Event) {
-  const box = e.target instanceof Element ? e.target.closest('.wx-table-box') : null;
-  if (!(box instanceof HTMLElement) || noScrollBoxes.has(box)) return;
-  noScrollBoxes.add(box);
-  box.focus = (options?: FocusOptions) =>
-    HTMLElement.prototype.focus.call(box, { ...options, preventScroll: true });
+function matchesPress(press: GridPress | null, event: MouseEvent) {
+  return (
+    press &&
+    event.timeStamp - press.time <= 600 &&
+    Math.hypot(event.clientX - press.x, event.clientY - press.y) <= 5
+  );
+}
+
+function gridRowId(event: MouseEvent): TaskId | null {
+  const target = event.target;
+  if (event.button !== 0 || !(target instanceof Element) || target.closest(`[${EDITOR_ATTR}]`))
+    return null;
+  const value = target.closest('.wx-table-box .wx-row[data-id]')?.getAttribute('data-id');
+  return value == null ? null : decodeSvarId(value);
+}
+
+const noScrollElements = new WeakSet<HTMLElement>();
+
+// SVAR focuses both the table on mousedown and the cell after selection.
+// Scope the guard to those elements, leaving inline editors alone.
+function focusGridWithoutScroll(element?: Element | null) {
+  if (!(element instanceof HTMLElement) || noScrollElements.has(element)) return;
+  noScrollElements.add(element);
+  element.focus = (options?: FocusOptions) =>
+    HTMLElement.prototype.focus.call(element, { ...options, preventScroll: true });
 }
 
 const guardedEditors = new WeakSet<HTMLElement>();
@@ -3075,7 +3187,7 @@ export function buildEditableCell(
     // render-bearing column), use it for the inactive cell so the column keeps
     // its formatting; the active-edit <input> above is unaffected.
     const DisplayRender = displayRender;
-    const shown = DisplayRender ? <DisplayRender task={task as unknown as Task} /> : displayValue;
+    const shown = DisplayRender ? <DisplayRender task={displayTask(task)} /> : displayValue;
 
     if (isReadOnly || task.id === undefined) {
       return <CellText clip={!DisplayRender}>{shown}</CellText>;
@@ -3131,7 +3243,8 @@ export function buildCustomEditableCell(
     if (isPhantomRow(task)) {
       return <span />;
     }
-    const current = editor.getValue(task as unknown as Task);
+    const display = displayTask(task);
+    const current = editor.getValue(display);
 
     if (active && taskId !== undefined) {
       const settle = (commitValue?: string) => {
@@ -3187,14 +3300,14 @@ export function buildCustomEditableCell(
             if (isStolenByOwnCell(e)) return;
             const value = e.target.value;
             // An invalid value reverts on blur (like the engine-field editors).
-            settle(editor.validate?.(value, task as unknown as Task) ? undefined : value);
+            settle(editor.validate?.(value, display) ? undefined : value);
           }}
           onKeyDown={(e) => {
             stopToGrid(e);
             if (e.key === 'Enter' || e.key === 'Tab') {
               e.preventDefault();
               const input = e.target as HTMLInputElement;
-              const error = editor.validate?.(input.value, task as unknown as Task);
+              const error = editor.validate?.(input.value, display);
               if (error) {
                 // Stay open: the user fixes it, or Escape cancels.
                 input.setAttribute('aria-invalid', 'true');
@@ -3210,7 +3323,7 @@ export function buildCustomEditableCell(
       );
     }
 
-    const shown = DisplayRender ? <DisplayRender task={task as unknown as Task} /> : current;
+    const shown = DisplayRender ? <DisplayRender task={display} /> : current;
     // Group rows (groupProject) are virtual: show, never edit.
     if (taskId === undefined || task.is_group_row) {
       return <CellText clip={!DisplayRender}>{shown}</CellText>;
@@ -3230,7 +3343,7 @@ export function buildCustomEditableCell(
   };
 }
 
-const MAX_LEAD_IN_DAYS = 3650;
+const MAX_LEAD_DAYS = 3650;
 
 /**
  * SVAR timeline start: `leadInDays` calendar days before the project start
@@ -3240,7 +3353,19 @@ const MAX_LEAD_IN_DAYS = 3650;
 export function resolveTimelineStart(projectStart: Date, leadInDays: number | undefined): Date {
   if (!leadInDays || !Number.isFinite(leadInDays) || leadInDays <= 0) return projectStart;
   const d = new Date(projectStart);
-  d.setDate(d.getDate() - Math.min(leadInDays, MAX_LEAD_IN_DAYS));
+  d.setDate(d.getDate() - Math.min(leadInDays, MAX_LEAD_DAYS));
+  return d;
+}
+
+/**
+ * SVAR timeline end: `leadOutDays` calendar days after the project end (same
+ * time of day). Non-positive / non-finite values leave it unchanged; capped
+ * at 10 years so an absurd value can't yield an Invalid Date.
+ */
+export function resolveTimelineEnd(projectEnd: Date, leadOutDays: number | undefined): Date {
+  if (!leadOutDays || !Number.isFinite(leadOutDays) || leadOutDays <= 0) return projectEnd;
+  const d = new Date(projectEnd);
+  d.setDate(d.getDate() + Math.min(leadOutDays, MAX_LEAD_DAYS));
   return d;
 }
 
@@ -3265,13 +3390,23 @@ function inlineBaselineSpan(rows: readonly ITask[]): { start: Date; end: Date } 
   return start && end ? { start, end } : null;
 }
 
+// Preserve the working-day value exposed to column renderers and tooltips.
+// Native rows added by SVAR may have only its own duration.
+function displayDays(row: SvarTaskWithComputed): number {
+  return row.work_days ?? row.duration ?? 0;
+}
+
+function displayTask(row: SvarTaskWithComputed): Task {
+  return { ...row, duration: displayDays(row) } as unknown as Task;
+}
+
 /**
- * A SVAR row's duration as the grid shows and edits it: its `duration` is in
- * SVAR days — working days of the calendar, or 24 h days for an elapsed task
+ * A SVAR row's duration as the grid shows and edits it: its `work_days` is in
+ * display days — working days of the calendar, or 24 h days for an elapsed task
  * (`3ed`, MS Project notation).
  */
 function durationText(row: SvarTaskWithComputed, minutesPerDay?: number): string {
-  const days = row.duration ?? 0;
+  const days = displayDays(row);
   if (row.duration_elapsed) return formatElapsedDuration(days * 1440);
   return formatDuration(
     minutesPerDay ? days * minutesPerDay : days,

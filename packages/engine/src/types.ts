@@ -388,10 +388,10 @@ export interface BaselineTaskSnapshot {
 
 /**
  * Named zoom levels for the Gantt chart.
- * Each name maps to a pair of SVAR scale rows (header + row).
+ * `year` shows one column per year with a single header row. Other levels use two rows.
  * Construction PM typical view: 'week' or 'month'.
  */
-export type GanttZoomLevel = 'hour' | 'day' | 'week' | 'month' | 'quarter';
+export type GanttZoomLevel = 'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 
 /**
  * Zoom configuration. Passed as `zoom` prop on `<Gantt>`.
@@ -404,7 +404,8 @@ export interface GanttZoomConfig {
    */
   levels?: GanttZoomLevel[];
   /**
-   * Level active on mount. Default: first entry in `levels`.
+   * Initial level, defaulting to the first entry in `levels`. Change this value
+   * to switch levels after mount. Use `onViewStateChange` to track wheel zoom.
    */
   default?: GanttZoomLevel;
 }

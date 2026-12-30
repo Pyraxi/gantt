@@ -1,5 +1,27 @@
 # @pyraxi/cpm-engine
 
+## 1.5.0
+
+### Minor Changes
+
+- 699cdcb: The new `year` zoom level shows one column per year.
+
+  For zoom buttons, pass the selected level as `zoom.default` and update it from `onViewStateChange` to keep the buttons in sync with wheel zoom.
+
+## 1.4.0
+
+### Minor Changes
+
+- 8dd4692: New `planScheduleUpdate` / `applyScheduleUpdate` for updating a programme from a newer file (an MS Project file through `parseMspdi`, an Excel or CSV import, or any `Project`).
+  - **Plan:** matches the file's tasks to the programme's, by a host key (for example a stored MS Project UID), else by id, then (`fallback: 'parent-name'`) the same name under the matched parent, then a name unique on each side. Ambiguous names stay unpaired, as an addition plus a removal. Each row says how it matched (`matchedBy`: `key`, `parent-name` or `name`). It lists the differences as rows to accept or reject: tasks added, removed or changed (current and incoming value per field), links between matched tasks (several per pair supported; rows carry `currentLinkId` / `incomingLinkId`), and the status date (only when the file has one).
+  - **Apply:** `applyScheduleUpdate(plan, accepted, options)` takes the accepted row keys and returns the updated project (unscheduled) plus a flat change set to persist. Cleared fields are `null` in the patches (`TaskUpdatePatch`, `LinkUpdatePatch`), so they survive JSON. A parent change that would create a loop keeps the current parent and is listed in `conflicts`.
+  - **Host ids:** a host whose task ids aren't the file's must pass `currentKey`: `() => undefined` for the first update (pairs by name), then the stored file id (e.g. the MS Project UID). Without it, ids that merely look alike (`"12"` and UID 12) pair. Keys may be numbers; they compare as strings.
+  - **Id mapping:** the result's `addedFrom` (same order as `added`) and `matchedPairs` (every matched pair, rejected rows included) give the file's id per task, to store for the next update.
+  - **Added tasks** keep the file's `scheduleMode`, `codes`, `extra` and `open`; a file calendar the programme lacks is dropped. `normalizeAdded(task, incoming)` lets a host adjust each one before insertion (e.g. set manual mode).
+  - **Re-parenting:** an accepted move under a new task whose row was rejected keeps the current parent and is listed in `conflicts`.
+  - **Behaviour:** pure, and it never schedules, so a cyclic file can't throw.
+  - **Options:** progress compares as whole percent; `dateGranularity: 'day'` and `minutesPerDay` cover day-based hosts (every minute value in a plan is in the programme's minutes; elapsed values aren't converted); `PROGRESS_UPDATE_FIELDS` gives a progress-only update, and a narrower `fields` suits files that lack columns (Excel, CSV). `secondaryConstraint` isn't compared by default (MSPDI has none); a missing `remainingDuration` compares as the share progress leaves, and a missing `physicalProgress` as 0, so an unchanged MS Project round trip has no rows.
+
 ## 1.3.0
 
 ### Minor Changes

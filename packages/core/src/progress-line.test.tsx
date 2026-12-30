@@ -86,7 +86,7 @@ const t = (id: string, start: Date, days: number, progress: number): Task => ({
   scheduleMode: 'manual',
   duration: days * 540,
   start,
-  end: start,
+  end: at(start.getDate() + days - 1, 17),
   progress,
 });
 const project: Project = {

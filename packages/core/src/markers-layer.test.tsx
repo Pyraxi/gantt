@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { Gantt } from './Gantt.js';
 
 type Row = { id: string | number; $x: number };
-type Api = { getState(): { _tasks: Row[]; _markers?: unknown[] } };
+type Api = { getState(): { _tasks: Row[]; _markers?: unknown[]; _scales?: { end: Date } } };
 const captured: { api?: Api } = {};
 
 vi.mock('@svar-ui/react-gantt', async (orig) => {
@@ -80,6 +80,50 @@ describe('<Gantt markers>', () => {
     const barX = (id: string) => captured.api?.getState()._tasks.find((r) => r.id === id)?.$x;
     expect(drawn[0]?.style.left).toBe(`${barX('b')}px`);
     expect(drawn[1]?.style.left).toBe(`${barX('a')}px`);
+  });
+
+  test('leadOutDays widens the window, so the default Today line shows past the last bar', () => {
+    // A finished programme: its last bar ends about three weeks before today.
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30, 8);
+    const past: Project = { ...project, start, tasks: [t('a', start, 5)] };
+    const todayLines = (c: HTMLElement) =>
+      c.querySelectorAll('.wx-area .construction-gantt-marker-today').length;
+
+    const before = render(<Gantt project={past} />);
+    expect(todayLines(before.container)).toBe(0);
+    cleanup();
+
+    const after = render(<Gantt project={past} leadOutDays={31} />);
+    expect(todayLines(after.container)).toBe(1);
+  });
+
+  test('leadOutDays widens SVAR’s timeline; 0 leaves it as it was', () => {
+    const scaleEnd = () => captured.api?.getState()._scales?.end.getTime() ?? Number.NaN;
+    render(<Gantt project={project} zoom={{ levels: ['day'], default: 'day' }} />);
+    const plain = scaleEnd();
+    cleanup();
+    render(<Gantt project={project} leadOutDays={0} zoom={{ levels: ['day'], default: 'day' }} />);
+    expect(scaleEnd()).toBe(plain);
+    cleanup();
+    render(<Gantt project={project} leadOutDays={31} zoom={{ levels: ['day'], default: 'day' }} />);
+    // About a month of room past the last bar (b ends 14 Jan 17:00); SVAR
+    // snaps the scale end to its day boundary.
+    expect(scaleEnd()).toBeGreaterThanOrEqual(at(0, 14, 17).getTime() + 30 * 86_400_000);
+  });
+
+  test('leadOutDays counts from the last bar when bars overrun a project.end anchor', () => {
+    const scaleEnd = () => captured.api?.getState()._scales?.end.getTime() ?? Number.NaN;
+    // project.end before the last bar: SVAR auto-scale stretches to the bar anyway.
+    const anchored: Project = { ...project, end: at(0, 7, 17) };
+    render(<Gantt project={anchored} zoom={{ levels: ['day'], default: 'day' }} />);
+    const plain = scaleEnd();
+    cleanup();
+    render(
+      <Gantt project={anchored} leadOutDays={31} zoom={{ levels: ['day'], default: 'day' }} />,
+    );
+    expect(plain).toBeLessThan(at(0, 14, 17).getTime() + 7 * 86_400_000);
+    expect(scaleEnd()).toBeGreaterThanOrEqual(at(0, 14, 17).getTime() + 30 * 86_400_000);
   });
 
   test('an empty markers list draws nothing', () => {

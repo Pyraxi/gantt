@@ -3,7 +3,7 @@
 // click of a double-click lands on another row and opens that task's editor
 // (CM, to-gantt 2026-11-09).
 import type { Project, Task } from '@pyraxi/cpm-engine';
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Gantt } from './Gantt.js';
 
@@ -52,4 +52,78 @@ test('a mousedown in the grid focuses its table box without scrolling the page',
     .filter(([el]) => (el as Element).classList?.contains('wx-table-box'));
   expect(boxCalls.length).toBeGreaterThan(0);
   for (const [, options] of boxCalls) expect(options).toMatchObject({ preventScroll: true });
+});
+
+function nameCell(root: HTMLElement, id: string) {
+  const cell = root.querySelector<HTMLElement>(
+    `.wx-cell[data-row-id=":${id}"][data-col-id=":text"]`,
+  );
+  if (!cell) throw new Error('Missing name cell');
+  return cell;
+}
+
+function clickAt(cell: HTMLElement, clientY: number) {
+  const point = { button: 0, clientX: 65, clientY };
+  fireEvent.mouseDown(cell, point);
+  fireEvent.mouseUp(cell, point);
+  fireEvent.click(cell, point);
+  return point;
+}
+
+test('a double-click opens the first row when selection shifts the grid under the pointer', () => {
+  const onTaskEditRequest = vi.fn();
+  const { container } = render(
+    <Gantt project={project} editMode onTaskEditRequest={onTaskEditRequest} />,
+  );
+  clickAt(nameCell(container, 'a'), 50);
+  const point = clickAt(nameCell(container, 'b'), 50);
+  expect(onTaskEditRequest).not.toHaveBeenCalled();
+  fireEvent.doubleClick(nameCell(container, 'b'), point);
+  expect(onTaskEditRequest.mock.calls).toEqual([['a']]);
+});
+
+test('a double-click at a different position opens the new row', () => {
+  const onTaskEditRequest = vi.fn();
+  const { container } = render(
+    <Gantt project={project} editMode onTaskEditRequest={onTaskEditRequest} />,
+  );
+  clickAt(nameCell(container, 'a'), 50);
+  clickAt(nameCell(container, 'b'), 90);
+  const point = clickAt(nameCell(container, 'b'), 90);
+  fireEvent.doubleClick(nameCell(container, 'b'), point);
+  expect(onTaskEditRequest.mock.calls).toEqual([['b']]);
+});
+
+test('cell focus after mousedown also prevents page scrolling', () => {
+  const { container } = render(<Gantt project={project} editMode />);
+  const cell = nameCell(container, 'a');
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  fireEvent.mouseDown(cell);
+  cell.focus();
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+});
+
+test('a press older than 600 ms cannot redirect a later edit', () => {
+  const onTaskEditRequest = vi.fn();
+  const { container } = render(
+    <Gantt project={project} editMode onTaskEditRequest={onTaskEditRequest} />,
+  );
+  const first = new MouseEvent('mousedown', { bubbles: true, clientX: 65, clientY: 50 });
+  Object.defineProperty(first, 'timeStamp', { value: first.timeStamp - 601 });
+  fireEvent(nameCell(container, 'a'), first);
+  const point = clickAt(nameCell(container, 'b'), 50);
+  fireEvent.doubleClick(nameCell(container, 'b'), point);
+  expect(onTaskEditRequest.mock.calls).toEqual([['b']]);
+});
+
+test('a grid press cannot redirect a chart bar double-click', () => {
+  const onTaskEditRequest = vi.fn();
+  const { container } = render(
+    <Gantt project={project} editMode onTaskEditRequest={onTaskEditRequest} />,
+  );
+  const point = clickAt(nameCell(container, 'a'), 50);
+  const bar = container.querySelector('.wx-bar[data-id=":b"]');
+  if (!bar) throw new Error('Missing bar');
+  fireEvent.doubleClick(bar, point);
+  expect(onTaskEditRequest.mock.calls).toEqual([['b']]);
 });

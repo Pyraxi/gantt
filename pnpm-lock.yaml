@@ -48,13 +48,13 @@ importers:
         specifier: workspace:*
         version: link:../engine
       '@svar-ui/gantt-store':
-        specifier: ^2.6.1
+        specifier: 2.6.1
         version: 2.6.1
       '@svar-ui/react-core':
-        specifier: ^2.5.0
+        specifier: 2.5.0
         version: 2.5.0(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       '@svar-ui/react-gantt':
-        specifier: ^2.6.1
+        specifier: 2.6.1
         version: 2.6.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       exceljs:
         specifier: ^4.4.0
@@ -129,7 +129,7 @@ importers:
         specifier: ^10.4.0
         version: 10.4.0(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(esbuild@0.27.7)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(rollup@4.60.4)(storybook@10.4.0(@emnapi/core@1.10.0)(@emnapi/runtime@1.10.0)(@testing-library/dom@10.4.1)(@types/react@19.2.14)(prettier@2.8.8)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@5.9.3)(vite@8.0.13(@types/node@25.8.0)(esbuild@0.27.7))
       '@svar-ui/react-gantt':
-        specifier: ^2.6.1
+        specifier: 2.6.1
         version: 2.6.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       react:
         specifier: ^19.2.6
